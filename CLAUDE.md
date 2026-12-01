@@ -71,6 +71,17 @@ env $ENV python3 -I send_groups.py --send    --only only_x.txt
 
 注意：`python3 -I` 会屏蔽 user site-packages，所以 `WX_SITE` 不是可选项——numpy/cv2 只有这个目录里有。查某个活动发过哪些群，去 `~/wechat_batch/ledger_assfox.sqlite3` 的 `ops`（`op_key LIKE '%|group:%'`）和 `campaigns` 表，不要看 `p1_live/*.sqlite3`。
 
+## 2.7 每日公众号巡检（oa_watch.py，2026-12-01 新增）
+
+用户指令：每天 17:00 看公众号 `高志创业笔记`，若有**新文章**（不在收藏夹里；贴图不算）就把最新那篇加入收藏夹，再发给所有记录的群（只发链接）。
+
+- crontab（`crontab -l`）：`0 17 * * *` 跑 `p1_live/oa_watch.py`，环境变量同 2.6 + `DISPLAY=:1`，输出追加到 `~/wechat_batch/oa_watch_cron.log`；每次结果另记一行 `p1_live/evidence/oa_watch.jsonl`（outcome = `NO_NEW` / `FAVORITED` / `STOP`）。
+- 流程：收藏页读可见标题 + 账本 `campaigns.title` 作为"已收藏"集合 → Chats 搜索公众号 → `Official Accounts` 结果 → 公众号会话窗 → 右上角头像图标 → 内置浏览器打开主页 → **文章** tab（不含贴图）→ 点最新一篇 → 从文章页读完整标题。已收藏则关窗结束；否则文章页 `Ctrl+D`（菜单 Favorites）→ 关窗 → 回收藏页核对第一张就是这篇（不符就 STOP，不发）→ `send_groups.py --send --roster roster_1119.json`。
+- 公众号会话窗里的推送列表**不全**（只到 11/22），必须走主页的 文章 tab。
+- 可调：`WX_OA_NAME`、`WX_OA_ROSTER`、`WX_OA_TEXT_FILE`（给了就每群链接后跟一段文字）。`--check-only` 只检查不收藏不发送。
+- 拿 `WX_LOCK`：17 点若有别的批量任务在跑，本次记 STOP 跳过（不会排队重试）。
+- 2026-12-01 实测 `--check-only`（含 cron 式最小环境）正确读到最新文章 `【高通NPU01】…` 并判为 `NO_NEW`；`Ctrl+D` + 群发这段还没在真实新文章上跑过，第一次触发后要看 `oa_watch.jsonl` 和 `evidence/oa_watch_send_*.log`。
+
 ## 3. GitHub SSH 走 443 端口
 
 本机网络连 `github.com:22` 能建 TCP，但 SSH 握手一直卡住（`git push` 无输出挂起）。已在 `~/.ssh/config` 配好（2026-10-31）：
@@ -178,3 +189,5 @@ Host github.com
   - 结果：**64 群** `SEND_CLICKED`，文字全部核对到。未发：5 `INFO_PANEL_UNREAD`（驻京办@数字毕业生、奥莱领秀峰会交流群、4.17数据要素大会2群、第十八届中国工业论坛1、西引力A2居民群——历次都失败，疑已退群）、2 `SEARCH_FAILED`（北京通往AGI之路11群、燕园叶话 3.15双龙虾宴-智友团，疑改名）、1 `NOT_A_GROUP`（杭州六小龙重复条目）。
   - 以后群发若大面积 `INFO_PANEL_UNREAD`，先 OCR 失败截图看面板文字首字母是否被切。
   - 19:30 用户指定新群 `H.ai学社`：`--only` 先 `--no-send` 验证（子串 `学社` 命中 `H.ai学社&朋友们交流大群@`，434 人，四道校验全过），再 `--send` + 文字，链接和文字都已核对 → 本活动 **65 群**。已入 `groups_roster.json`（自动）和 `roster_1119.json`（74 群）。
+
+- 2026-12-01：用户要求群 `怀客松具身(技术）沟通` 从群列表删除、**以后不再发送**。已从 `groups_roster.json`（68）和 `roster_1119.json`（73）移除，并在 `do_not_send.json` 追加 `["", "怀客松具身(技术）沟通"]`——`send_groups` 打开群后用标题/行名过 `do_not_send.blocked()`，全量枚举也会记 `EXCLUDED_DO_NOT_SEND` 而不发（括号全/半角都已验证能拦住，同名前缀的 `【选手】旷维杯具身智能-怀客松` 不受影响）。禁发名单里 weixin_id 为空的条目只按名字匹配。
