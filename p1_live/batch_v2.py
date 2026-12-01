@@ -1020,6 +1020,8 @@ class BatchEngine(FastEngine):
         self.j.event(kind='finish', **{k: v for k, v in out.items() if k not in ('contacts', 'all_stages', 'per_stage')})
         self.sink.close(); self.j.close()
         (self.dir / 'result.json').write_text(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+        n, size = wxio.prune_screenshots()
+        print('pruned %d old screenshots (%.1f MB)' % (n, size / 1e6))
         return out
 
 

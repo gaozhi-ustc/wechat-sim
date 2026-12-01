@@ -155,3 +155,26 @@ Host github.com
 - 2026-11-19 18:02 → 21:12：新收藏 `【怀客松02补水队】重建3D视野！让机器人看得更准`（campaign `fav_assfox_20261119T180210`），先群后星标，每个会话链接后立刻发文字 `这支队伍的解题思路很有创意`。
   - 群：`--roster roster_1119.json`（`groups_roster.json` 68 群 ∪ `sent_groups.json`/`all_recorded_groups.json` 里多出的 5 个，去掉 3 个已确认失效的）+ `--text-file text_1119.txt`。首轮 63/73，`WX_INFO_WAIT=12` 用 `--only` 重试 9 个再补 2 → **65 群**。余下 3 个 `NOT_A_GROUP`、2 个 `INFO_PANEL_UNREAD`（疑已退群）、2 个 `SEARCH_FAILED`（疑改名）。
   - 星标：`/tmp/wx_starred_1119.py`（`wx_send_starred_text.py` 换文字文件/状态路径），群跑完后自动接上。**645 人**链接+文字全部核对到；7 `SKIPPED_PRE_SEND`、1 禁发名单。中途微信主窗口又消失一次，等用户恢复后 `WX_START_MODE=from-current` 续跑。
+
+- 2026-11-21 18:42 → 11-22 05:51：新收藏 `【快客松03牛来队】肉身采集太辛苦？仿真环境不动手也能造出"百变片场"！`（campaign `fav_assfox_20261121T184231`），先群后**全部好友**，每个会话链接后立刻发文字 `仿真系统是通往物理AI的必由之路`。
+  - 群：同 11-19 的 `roster_1119.json`，`WX_INFO_WAIT=10`，一轮 **65/73 群**（失败的与 11-19 基本是同一批疑似退群/改名的群）。
+  - 好友：`/tmp/wx_all_1121.py`（`wx_send_all.py` 加 `--text-file text_1121.txt`，`rc==0 且有行` 即视为走到底完成），群跑完后自动接上。账本 **2688 人 `SEND_CLICKED`**、无重复 wxid；文字 2683 `SENT`（已核对）+ 5 `UNVERIFIED`（回车已发、聊天里没核对到）。未发：40 `SKIPPED_PRE_SEND`、13 名字不可读、5 不可用、2 禁发名单、2 非普通、1 自己。
+  - 中途微信主窗口消失两次（一次需用户从托盘恢复，一次自行恢复），守护脚本 `from-current` 续跑，共 5 轮。
+
+- 2026-11-22：**磁盘满会让星标扫描卡死**。`p1_live/evidence` 截图累积到 21 GB，根分区只剩 1 GB，微信在聊天标题上盖了 "Low Disk Space … Examine / Ignore" 横幅 → 标题 OCR 读错 → `scan_chat ... main not active / transient present` 同一行反复失败（守护脚本第 3 次会退回 from-top 重扫）。删了 3 天前的截图（剩 3.2 GB，空出 21 GB），点 Ignore 关横幅，用 `star_v1.py --resume-from <名字>` 从卡住处续扫。
+  - 现已自动清理：`wxio.prune_screenshots()` 在 `batch_v2.finish_batch` / `send_groups.finish_batch` 末尾执行（`star_v1`、`send_starred`、`send_nonstarred`、`delete_unreachable` 都经过它），删除 `evidence/` 下超过 `WX_KEEP_PNG_DAYS`（默认 3）天的 PNG，json/jsonl 不动。
+  - 再遇到同一行反复 `main not active` 时，先 OCR 看一眼窗口右上角是否有横幅，再查 `df -h /`。
+
+- 2026-11-22 05:45 → 18:05：重扫全部好友加星（同 11-18 规则，`star_v1 --star`）。**新加星标 29 人**，星标账本现 834 `STARRED`（+1 `STAR_UNVERIFIED` 未变）。期间因磁盘满卡住（见上条）；改用 `/tmp/wx_star_scan2.py`（`WX_START_MODE=from-current WX_RESUME_FROM=<名字>` 首轮走 `--resume-from`）续扫。走到数字开头名字之后只剩不可读名时手动停掉。
+
+- 2026-11-29 15:00 → 11-30 00:05：定时 15:00 给**全部好友**发新收藏 `心术通识邀请您设计Logo：5套创始方案公开投票，也期待您的独家灵感！`（campaign `fav_assfox_20261129T150015`），每人链接后立刻发文字 `请您提出宝贵意见`。
+  - 机器重启过，`/tmp` 下的守护脚本全没了：从会话记录重建了 `/tmp/wx_dismiss.sh` 和 `/tmp/wx_all_1129.py`（`wx_send_all.py` + `--text-file text_1129.txt` + 第 2 个参数为开跑时刻 epoch，等到点再起）。
+  - 结果：账本 **2689 人 `SEND_CLICKED`**、无重复 wxid；文字 2686 核对到 + 2 `UNVERIFIED` + 1 人只有链接没文字（16:11 点完 Send 后 UI 卡住被守护脚本 stall_kill，账本去重导致续跑不会补文字）。未发：44 `SKIPPED_PRE_SEND`、14 名字不可读、5 不可用、2 禁发名单、2 非普通、1 自己。共 10 轮，走到底（`scroll_no_change`）。
+
+- 2026-11-30 01:10 → 06:46：重扫全部好友加星（同 11-18 规则）。**新加星标 55 人**，星标账本现 889 `STARRED`（+1 `STAR_UNVERIFIED`）。重启后 `/tmp` 被清空，从会话记录重建 `/tmp/wx_star_scan.py`（已合并 scan2 的 `WX_START_MODE` / `WX_RESUME_FROM`）。首轮 `could not establish list top`，重试即过；共 31 轮，末尾在一个乱码名上反复（`stalled_same_row`）时手动停掉。
+
+- 2026-11-30 18:28 → 19:16：新收藏 `【高通NPUO1】千元笔记本怎么跑大模型？用高通NPU试试！`（campaign `fav_assfox_20261130T182835`），只发群，每个群链接后立刻发文字 `从今天开始折腾端侧推理`。`--roster roster_1119.json --text-file text_1130.txt`，`WX_INFO_WAIT=10`。
+  - 首轮 30 个群里 29 个 `INFO_PANEL_UNREAD`：微信 18:26 刚重启过，右侧群信息面板整体左移约 7px，`INFO_PANEL` 裁剪框切掉了每行首字母（`roup Name`），群字段永远匹配不上。已把 `send_groups.INFO_PANEL` 从 `(860, 80, 228, 690)` 放宽到 `(846, 80, 242, 690)`，用失败截图复测通过后重跑。
+  - 结果：**64 群** `SEND_CLICKED`，文字全部核对到。未发：5 `INFO_PANEL_UNREAD`（驻京办@数字毕业生、奥莱领秀峰会交流群、4.17数据要素大会2群、第十八届中国工业论坛1、西引力A2居民群——历次都失败，疑已退群）、2 `SEARCH_FAILED`（北京通往AGI之路11群、燕园叶话 3.15双龙虾宴-智友团，疑改名）、1 `NOT_A_GROUP`（杭州六小龙重复条目）。
+  - 以后群发若大面积 `INFO_PANEL_UNREAD`，先 OCR 失败截图看面板文字首字母是否被切。
+  - 19:30 用户指定新群 `H.ai学社`：`--only` 先 `--no-send` 验证（子串 `学社` 命中 `H.ai学社&朋友们交流大群@`，434 人，四道校验全过），再 `--send` + 文字，链接和文字都已核对 → 本活动 **65 群**。已入 `groups_roster.json`（自动）和 `roster_1119.json`（74 群）。

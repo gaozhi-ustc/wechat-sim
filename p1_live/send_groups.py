@@ -61,7 +61,7 @@ EXCLUDE_SUBSTR = ('科大', '65周年')
 # conversation containers / system chats that are not group chats and are never opened
 CONTAINERS = ('officialaccounts', 'serviceaccounts', 'minimizedgroups', 'weixinteam')
 DELETED_PREVIEW = re.compile(r"you.?ve\s*deleted", re.I)
-INFO_PANEL = (860, 80, 228, 690)     # window-relative region of the inline info panel
+INFO_PANEL = (846, 80, 242, 690)     # window-relative region of the inline info panel (its left edge varies by ~7px)
 
 
 def load_json_list(path):
@@ -1185,6 +1185,8 @@ class GroupSendEngine(BatchEngine):
         self.j.event(kind='finish', **{k: v for k, v in out.items() if k != 'groups'})
         self.sink.close(); self.j.close(); self.rep.close()
         (self.dir / 'result.json').write_text(json.dumps(out, ensure_ascii=False, indent=1, default=str))
+        n, size = bv.wxio.prune_screenshots()
+        print('pruned %d old screenshots (%.1f MB)' % (n, size / 1e6))
         return out
 
 

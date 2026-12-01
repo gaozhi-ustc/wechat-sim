@@ -104,6 +104,25 @@ def observe():
                 top_is_wechat=bool(stack) and any(w['id'] == stack[-1] for w in wins))
 
 
+def prune_screenshots(days=None):
+    """Delete evidence screenshots older than WX_KEEP_PNG_DAYS (default 3) days; text records (json/jsonl) stay.
+
+    A full disk makes WeChat overlay a 'Low Disk Space' banner on the chat header, which breaks title OCR.
+    """
+    days = float(os.environ.get('WX_KEEP_PNG_DAYS', '3')) if days is None else days
+    cutoff = time.time() - days * 86400
+    n = size = 0
+    for p in OUT.rglob('*.png'):
+        try:
+            st = p.stat()
+            if st.st_mtime < cutoff:
+                p.unlink()
+                n += 1; size += st.st_size
+        except OSError:
+            pass
+    return n, size
+
+
 class Recorder:
     def __init__(self, run_id):
         self.dir = OUT / run_id
