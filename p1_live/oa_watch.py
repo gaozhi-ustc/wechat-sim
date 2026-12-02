@@ -20,6 +20,7 @@ Env: as send_groups (WX_SITE, WX_ACCOUNT, WX_LEDGER, WX_LOCK); WX_OA_NAME (accou
 roster_1119.json), WX_OA_TEXT_FILE (optional follow-up text, sent right after each link).
 Every run appends one line to evidence/oa_watch.jsonl.
 """
+import ctypes
 import difflib
 import fcntl
 import json
@@ -66,7 +67,23 @@ def same_title(a, b):
 class Watch:
     def __init__(self):
         self.x = wxio.X()
+        xx = self.x.x      # x_activate needs these, or the Display* is truncated to an int -> segfault
+        xx.XRaiseWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        xx.XSetInputFocus.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+        xx.XFlush.argtypes = [ctypes.c_void_p]
+        xx.XResizeWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_uint, ctypes.c_uint]
         self.rec = dict(t=time.time(), account=OA_NAME)
+
+    def fix_size(self):
+        """the main window can come back a few dozen px narrower after the OA/browser windows (seen 12-01:
+        1066 vs 1088) and send_groups then refuses to start; put it back to the calibrated size."""
+        o = wxio.observe()
+        g = o['main']['geom']
+        if (g['w'], g['h']) != tuple(bv.MAIN_SIZE):
+            self.x.x.XResizeWindow(self.x.d, o['main']['id'], bv.MAIN_SIZE[0], bv.MAIN_SIZE[1])
+            self.x.x.XFlush(self.x.d)
+            time.sleep(1.0)
+            self.rec['resized'] = [g['w'], g['h']]
 
     # ------------------------------------------------------------------ low level
     def key(self, name, mods=()):
@@ -301,6 +318,8 @@ def main():
             raise wxio.Stop('another WeChat automation holds %s' % bv.PROD_LOCK)
         try:
             rec = w.run(check_only)
+            if rec['outcome'] == 'FAVORITED':
+                w.fix_size()
         finally:
             fcntl.flock(lockfd, fcntl.LOCK_UN)      # send_groups takes the lock itself
         if rec['outcome'] == 'FAVORITED':

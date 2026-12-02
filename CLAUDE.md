@@ -80,7 +80,7 @@ env $ENV python3 -I send_groups.py --send    --only only_x.txt
 - 公众号会话窗里的推送列表**不全**（只到 11/22），必须走主页的 文章 tab。
 - 可调：`WX_OA_NAME`、`WX_OA_ROSTER`、`WX_OA_TEXT_FILE`（给了就每群链接后跟一段文字）。`--check-only` 只检查不收藏不发送。
 - 拿 `WX_LOCK`：17 点若有别的批量任务在跑，本次记 STOP 跳过（不会排队重试）。
-- 2026-12-01 实测 `--check-only`（含 cron 式最小环境）正确读到最新文章 `【高通NPU01】…` 并判为 `NO_NEW`；`Ctrl+D` + 群发这段还没在真实新文章上跑过，第一次触发后要看 `oa_watch.jsonl` 和 `evidence/oa_watch_send_*.log`。
+- 2026-12-01 实测 `--check-only`（含 cron 式最小环境）正确读到最新文章 `【高通NPU01】…` 并判为 `NO_NEW`。2026-12-01 17:25 首次在真实新文章上跑通收藏 + 群发（见第 4 节同日记录）。
 
 ## 3. GitHub SSH 走 443 端口
 
@@ -191,3 +191,8 @@ Host github.com
   - 19:30 用户指定新群 `H.ai学社`：`--only` 先 `--no-send` 验证（子串 `学社` 命中 `H.ai学社&朋友们交流大群@`，434 人，四道校验全过），再 `--send` + 文字，链接和文字都已核对 → 本活动 **65 群**。已入 `groups_roster.json`（自动）和 `roster_1119.json`（74 群）。
 
 - 2026-12-01：用户要求群 `怀客松具身(技术）沟通` 从群列表删除、**以后不再发送**。已从 `groups_roster.json`（68）和 `roster_1119.json`（73）移除，并在 `do_not_send.json` 追加 `["", "怀客松具身(技术）沟通"]`——`send_groups` 打开群后用标题/行名过 `do_not_send.blocked()`，全量枚举也会记 `EXCLUDED_DO_NOT_SEND` 而不发（括号全/半角都已验证能拦住，同名前缀的 `【选手】旷维杯具身智能-怀客松` 不受影响）。禁发名单里 weixin_id 为空的条目只按名字匹配。
+
+- 2026-12-01 17:00：cron 准点跑 `oa_watch`，`NO_NEW`（当时最新仍是 NPU01）。17:20 手动复查发现新文章 `【高通NPUO2】放弃通用推理框架！手写HMX汇编核榨干45TOPS理论算力！`，用户要求立即发。
+  - 第一次全流程 **segfault**：`Watch` 借用 `send_groups.x_activate`，但没设 `XRaiseWindow/XSetInputFocus` 的 ctypes argtypes，`Display*` 被截断成 int。只有主窗口不在前台时才会走到（17:00 那次没触发）。已在 `Watch.__init__` 补上。
+  - 收藏成功后 `send_groups` 报 `main geometry not calibrated: (1066, 770) vs (1088, 770)`：开过公众号/浏览器窗口后主窗口变窄。手动 `XResizeWindow` 回 1088×770 后重跑；`oa_watch` 现在 FAVORITED 后先 `fix_size()` 再群发。
+  - 结果：campaign `fav_assfox_20261201T172555`，**65/73 群** `SEND_CLICKED`（只发链接）。未发 8 个与 11-30 是同一批（5 `INFO_PANEL_UNREAD`、2 `SEARCH_FAILED`、1 重复条目）。
