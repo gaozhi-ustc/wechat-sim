@@ -101,8 +101,16 @@ class Watch:
     def ocr(self, box, im=None):
         """box is screen-absolute [x, y, w, h]; -> [(text, x, y)] relative to the box, top-down."""
         im = im or self.grab()
-        out = [(t.strip(), b[0] - box[0], b[1] - box[1]) for t, s, b in wxio.ocr(im, box)]
-        return sorted(out, key=lambda r: (r[2], r[1]))
+        out = sorted([(t.strip(), b[0] - box[0], b[1] - box[1]) for t, s, b in wxio.ocr(im, box)],
+                     key=lambda r: r[2])
+        # boxes on one visual line can differ by a few px in y ('【高通NPU03】' + rest, 12-02): group them into
+        # rows first, then left to right, or a title is reassembled out of order
+        keyed, row_y = [], None
+        for r in out:
+            if row_y is None or r[2] - row_y > 10:
+                row_y = r[2]
+            keyed.append((row_y, r[1], r))
+        return [r for _, _, r in sorted(keyed, key=lambda k: (k[0], k[1]))]
 
     def poll(self, what, fn, timeout=12.0, every=0.6):
         t0, err = time.time(), None

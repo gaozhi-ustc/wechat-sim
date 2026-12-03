@@ -196,3 +196,6 @@ Host github.com
   - 第一次全流程 **segfault**：`Watch` 借用 `send_groups.x_activate`，但没设 `XRaiseWindow/XSetInputFocus` 的 ctypes argtypes，`Display*` 被截断成 int。只有主窗口不在前台时才会走到（17:00 那次没触发）。已在 `Watch.__init__` 补上。
   - 收藏成功后 `send_groups` 报 `main geometry not calibrated: (1066, 770) vs (1088, 770)`：开过公众号/浏览器窗口后主窗口变窄。手动 `XResizeWindow` 回 1088×770 后重跑；`oa_watch` 现在 FAVORITED 后先 `fix_size()` 再群发。
   - 结果：campaign `fav_assfox_20261201T172555`，**65/73 群** `SEND_CLICKED`（只发链接）。未发 8 个与 11-30 是同一批（5 `INFO_PANEL_UNREAD`、2 `SEARCH_FAILED`、1 重复条目）。
+
+- 2026-12-02 17:00：cron 读到新文章 `【高通NPU03】SpinQuant旋转削峰保住4-bit智商！`，但 `STOP`：文章页标题被 OCR 切成两个框，`【高通NPU03】` 那个 y 大 1–2px，按 (y, x) 排序后拼成 `SpinQuant…【高通NPU03】`，与卡片标题不符。`oa_watch.ocr()` 改为先按 10px 归行再按 x 排序。另：12-01 17:50 后本机微信被 Mac 登录挤下线，用户 12-02 前已重新登录。
+  - 18:24 手动跑全流程（用户要求不 dry run）：收藏 OK（主窗口 1084 宽，`fix_size` 拉回 1088），campaign `fav_assfox_20261202T182457`，首轮 64/73，`AGI智库12群` 偶发 `INFO_PANEL_UNREAD`，`--only` 重试成功 → **65 群**（只发链接）。未发 8 个仍是那批疑似退群/改名的群。
