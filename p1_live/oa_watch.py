@@ -15,7 +15,10 @@ Flow (all OCR, no LLM):
   5. send_groups.py --send --roster ROSTER (its own campaign/ledger/do-not-send checks; it re-reads the first
      favorite, which is the article just added).
 
-Usage: python3 -I oa_watch.py [--check-only]    (--check-only: steps 1-3 only, never favorites or sends)
+Usage: python3 -I oa_watch.py [--check-only | --retry]    (--check-only: steps 1-3 only, never favorites or sends)
+--retry (cron 17:10..17:50): do nothing if today already finished (NO_NEW, or FAVORITED and sent); if today's last
+run favorited the article but the group send failed, only re-run send_groups (it dedupes by campaign); otherwise
+(17:00 run STOPped: WeChat not running/logged out, lock busy, OCR miss...) run the full flow again.
 Env: as send_groups (WX_SITE, WX_ACCOUNT, WX_LEDGER, WX_LOCK); WX_OA_NAME (account), WX_OA_ROSTER (default
 roster_1119.json), WX_OA_TEXT_FILE (optional follow-up text, sent right after each link).
 Every run appends one line to evidence/oa_watch.jsonl.
@@ -315,8 +318,44 @@ def send_groups():
     return rc, log
 
 
+def today_state():
+    """'done' / 'resend' / 'run' from today's lines in oa_watch.jsonl (check-only lines do not count)."""
+    today, last = time.strftime('%Y-%m-%d'), None
+    try:
+        with open(LOG) as f:
+            for line in f:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                if time.strftime('%Y-%m-%d', time.localtime(r.get('t', 0))) != today:
+                    continue
+                if r.get('outcome') == 'NO_NEW' or (r.get('outcome') in ('FAVORITED', 'RESEND')
+                                                    and r.get('send_rc') == 0):
+                    return 'done'
+                if r.get('outcome') in ('FAVORITED', 'RESEND'):     # favorited today, send not finished
+                    last = r
+    except FileNotFoundError:
+        pass
+    if last:
+        return 'resend'
+    return 'run'
+
+
 def main():
     check_only = '--check-only' in sys.argv
+    if '--retry' in sys.argv:
+        state = today_state()
+        if state == 'done':
+            print('oa_watch --retry: today already done')
+            return 0
+        if state == 'resend':
+            rc, log = send_groups()
+            rec = dict(t=time.time(), account=OA_NAME, outcome='RESEND', send_rc=rc, send_log=log, t_end=time.time())
+            with open(LOG, 'a') as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + '\n')
+            print(json.dumps(rec, ensure_ascii=False, indent=1))
+            return 0 if rc == 0 else 2
     w = Watch()
     lockfd = os.open(bv.PROD_LOCK, os.O_RDWR)
     try:

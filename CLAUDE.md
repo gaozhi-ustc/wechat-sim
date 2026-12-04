@@ -79,7 +79,8 @@ env $ENV python3 -I send_groups.py --send    --only only_x.txt
 - 流程：收藏页读可见标题 + 账本 `campaigns.title` 作为"已收藏"集合 → Chats 搜索公众号 → `Official Accounts` 结果 → 公众号会话窗 → 右上角头像图标 → 内置浏览器打开主页 → **文章** tab（不含贴图）→ 点最新一篇 → 从文章页读完整标题。已收藏则关窗结束；否则文章页 `Ctrl+D`（菜单 Favorites）→ 关窗 → 回收藏页核对第一张就是这篇（不符就 STOP，不发）→ `send_groups.py --send --roster roster_1119.json`。
 - 公众号会话窗里的推送列表**不全**（只到 11/22），必须走主页的 文章 tab。
 - 可调：`WX_OA_NAME`、`WX_OA_ROSTER`、`WX_OA_TEXT_FILE`（给了就每群链接后跟一段文字）。`--check-only` 只检查不收藏不发送。
-- 拿 `WX_LOCK`：17 点若有别的批量任务在跑，本次记 STOP 跳过（不会排队重试）。
+- 拿 `WX_LOCK`：17 点若有别的批量任务在跑，本次记 STOP。
+- **重试**（2026-12-03 起）：crontab 另有 `10,20,30,40,50 17 * * *` 跑 `oa_watch.py --retry`。按 `oa_watch.jsonl` 里**当天**的记录判断：已 `NO_NEW` 或 `FAVORITED`/`RESEND` 且 `send_rc==0` → 立即退出；当天收藏了但群发没成功 → 只重跑 `send_groups`（记 `RESEND`，账本按 campaign 去重）；否则（STOP：微信没开/掉线/锁被占/OCR 失败）→ 整个流程再跑一次。手动跑的全流程也算当天完成；`--check-only` 记录不算。
 - 2026-12-01 实测 `--check-only`（含 cron 式最小环境）正确读到最新文章 `【高通NPU01】…` 并判为 `NO_NEW`。2026-12-01 17:25 首次在真实新文章上跑通收藏 + 群发（见第 4 节同日记录）。
 
 ## 3. GitHub SSH 走 443 端口
@@ -199,3 +200,6 @@ Host github.com
 
 - 2026-12-02 17:00：cron 读到新文章 `【高通NPU03】SpinQuant旋转削峰保住4-bit智商！`，但 `STOP`：文章页标题被 OCR 切成两个框，`【高通NPU03】` 那个 y 大 1–2px，按 (y, x) 排序后拼成 `SpinQuant…【高通NPU03】`，与卡片标题不符。`oa_watch.ocr()` 改为先按 10px 归行再按 x 排序。另：12-01 17:50 后本机微信被 Mac 登录挤下线，用户 12-02 前已重新登录。
   - 18:24 手动跑全流程（用户要求不 dry run）：收藏 OK（主窗口 1084 宽，`fix_size` 拉回 1088），campaign `fav_assfox_20261202T182457`，首轮 64/73，`AGI智库12群` 偶发 `INFO_PANEL_UNREAD`，`--only` 重试成功 → **65 群**（只发链接）。未发 8 个仍是那批疑似退群/改名的群。
+
+- 2026-12-03 17:00：cron 准点触发但 `STOP: exactly one wechat process required, got []`——微信进程不在（前一晚 22:02 后某时退出），17:00:13 才重新启动，晚了 11 秒；oa_watch 不重试。17:06 手动跑全流程：新文章 `【高通NPU04】吃透Gemma4架构红利！64K超长上下文不崩盘！` 收藏 OK，campaign `fav_assfox_20261203T170706`，**65/73 群**（只发链接），未发 8 个仍是那批。
+  - 同日加 17:10–17:50 每 10 分钟 `--retry`（见 2.7）。
