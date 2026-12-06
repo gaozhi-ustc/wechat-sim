@@ -1,6 +1,6 @@
 """oa_watch: daily check of an official account; favorite its newest article and push it to the recorded groups.
 
-User instruction 2026-12-01: every day at 17:00 look at the official account (default '高志创业笔记'); if its newest
+User instruction 2026-12-01: every day at 17:00 look at the official account (default '心术通识AI Lab', formerly '高志创业笔记'); if its newest
 *article* (the 文章 tab -- image posts / 贴图 do not count) is not in Favorites yet, add it to Favorites and send it
 to all recorded groups (send_groups.py --roster, link only).
 
@@ -40,7 +40,7 @@ import wxio  # noqa: E402
 import batch_v2 as bv  # noqa: E402
 import send_groups as sg  # noqa: E402
 
-OA_NAME = os.environ.get('WX_OA_NAME', '高志创业笔记')
+OA_NAME = os.environ.get('WX_OA_NAME', '心术通识AI Lab')  # renamed from 高志创业笔记 (2026-12-05)
 ROSTER = os.environ.get('WX_OA_ROSTER', 'roster_1119.json')
 TEXT_FILE = os.environ.get('WX_OA_TEXT_FILE')
 LOG = os.path.join(HERE, 'evidence', 'oa_watch.jsonl')

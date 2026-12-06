@@ -21,6 +21,9 @@ Ledger: WX_LEDGER (ledger_ocr_mvp_v1.sqlite3), key '<REQUEST_ID>|<ACCOUNT>|group
 Usage: python3 -I send_groups.py --send | --no-send [--max-groups N] [--max-rows N]
        [--text-file FILE | --text TEXT]  follow-up text, typed in the same chat right after each link
        [--skip-prefix P]                 record groups starting with P in the roster, but do not send
+Roster entry {"name": N, "all_matches": true}: several groups share the exact name N (e.g. 8 x
+'人工智能-从AI走向世界', 2026-12-03). Each search result (its 'View All' list) is opened in turn and the groups are
+told apart by member count: ledger key 'group:N#<members>'.
 Env: as batch_v2 (WX_LEDGER, WX_ACCOUNT, WX_SITE, WX_REQUEST_ID=auto); WX_STAR_LEDGER unused.
 """
 import difflib
@@ -48,6 +51,7 @@ bv.WAITS['chat'] = (0.15, 3.0)      # the chat header paints fast; keep the per-
 bv.WAITS['info'] = (0.40, float(os.environ.get('WX_INFO_WAIT', '6.0')))      # inline info panel: OCR of the panel is slow, give it room
 bv.WAITS['search'] = (0.50, 8.0)    # Chats search: results (and the 'Group Chats' section) take a moment
 bv.WAITS['minimized'] = (0.40, 5.0) # opening the Minimized Groups container
+bv.WAITS['view_all'] = (0.40, 6.0)  # a search section's 'View All' list (same-name groups)
 W_CHATS_TAB = (31, 113)              # sidebar Chats icon (main window relative)
 SKIP_PREFIXES = []                   # --skip-prefix: still recorded in the roster, but not sent
 CHAT_MORE = (1057, 56)               # chat header '...' -> inline info panel (toggle)
@@ -209,6 +213,7 @@ class GroupSendEngine(BatchEngine):
         self.done_names = set()     # canonical row names already opened (guards against re-opened rows)
         self.attempts = {}          # row key -> failed attempts (list moved under us / header mismatch)
         self.done_titles = set()    # canonical chat titles already classified in this run
+        self.dup_fp = {}            # same-name groups: canon(name#count) -> chat text lines when it was sent
         self.sent_log = load_json_list(SENT_FILE)   # [{name, members, request, at}]
         self.sent_names = {}        # canon(name) -> entry, for the CURRENT campaign
         self.roster = {canon(e['name']): e.get('members') for e in load_json_list(ROSTER_FILE)
@@ -501,10 +506,11 @@ class GroupSendEngine(BatchEngine):
         rec['stages'].append(self.finish_stage(st))
         return self.classify_and_send(rec, title, g, f, ledger)
 
-    def classify_and_send(self, rec, title, g, f, ledger, assumed_members=None):
+    def classify_and_send(self, rec, title, g, f, ledger, assumed_members=None, dup=False):
         """Classify the chat that is open (its header is `title`) and send the first favorite when it is a
         group with >=20 members whose name is not excluded. `assumed_members` (roster mode) fills in the
-        member count when the header OCR drops the trailing `(N)`."""
+        member count when the header OCR drops the trailing `(N)`. `dup`: one of several groups with the same
+        name -- keyed by name + member count, and the count must come from the header itself."""
         rec['title'] = title
         if is_container(title):
             # the list re-sorted and the click landed on a container row: its sub-list is now open
@@ -514,16 +520,21 @@ class GroupSendEngine(BatchEngine):
             self.finish_stage(st2)
             return self.close_row(rec, f), rec
         n, base = members_of(title)
+        if dup and n is None:
+            rec.update(outcome='TITLE_TRUNCATED', reason='same-name group: member count not read from header')
+            return self.close_row(rec, f), rec
+        key = '%s#%d' % (base, n) if dup else base
         if n is None:
             m = assumed_members or self.roster.get(canon(base))
             if m:
                 n = int(m)                    # count from the roster (verified on an earlier run)
                 rec['members_source'] = 'roster'
-        if canon(base) in self.done_titles:
+        rec['dup_key'] = key
+        if canon(key) in self.done_titles and not dup:      # namesakes: the ledger + chat fingerprint decide
             rec.update(outcome='ALREADY_VISITED')
             return self.close_row(rec, f), rec
-        self.done_titles.add(canon(base))
-        rec['_title_key'] = canon(base)
+        self.done_titles.add(canon(key))
+        rec['_title_key'] = canon(key)
         if not row_name_match(rec['row_name'], title):
             # the list re-sorted between the scan and the click; the opened chat is still a real
             # conversation, so classify it by its own header (never by the row we aimed at)
@@ -581,10 +592,34 @@ class GroupSendEngine(BatchEngine):
         except Unknown:
             pass
         self.finish_stage(st)
-        op_key = '%s|%s|group:%s' % (bv.REQUEST_ID, bv.ACCOUNT, base)
-        existing = ledger.state(op_key) or self.campaign_group_state(ledger).get(canon(base))
+        op_key = '%s|%s|group:%s' % (bv.REQUEST_ID, bv.ACCOUNT, key)
+        existing = ledger.state(op_key) or self.campaign_group_state(ledger).get(canon(key))
+        if dup and existing is None:
+            # a plain-name send earlier in this campaign (a roster entry without all_matches) reached the
+            # namesake whose size the roster recorded; do not send it twice (12-03: the 500-member one was)
+            plain_state = self.campaign_group_state(ledger).get(canon(base))
+            m = self.roster.get(canon(base))
+            if plain_state is not None and m and abs(int(m) - n) <= 3:
+                existing = plain_state
+        fp = self.chat_lines(st, f, g) if dup else None
+        if dup and existing is not None and self.other_namesake(key, fp, n):
+            # two namesakes can have the same member count (12-04: two '人工智能-从AI走向世界(38)'): this is
+            # not the chat the '#n' send went to, so key it '#n#2', '#n#3', ...
+            base_key = key
+            for k in range(2, 6):
+                key_k = '%s#%d' % (base_key, k)
+                op_k = '%s|%s|group:%s' % (bv.REQUEST_ID, bv.ACCOUNT, key_k)
+                st_k = ledger.state(op_k) or self.campaign_group_state(ledger).get(canon(key_k))
+                if st_k is not None and self.other_namesake(key_k, fp, n):
+                    continue                  # that one went to yet another namesake
+                rec['same_count_as'] = base_key
+                key, op_key, existing = key_k, op_k, st_k
+                rec['dup_key'] = key
+                break
+        if dup and existing is None:
+            self.dup_fp[canon(key)] = fp
         if existing is not None:
-            if existing == 'SEND_CLICKED' and canon(base) not in self.sent_names:
+            if existing == 'SEND_CLICKED' and not dup and canon(base) not in self.sent_names:
                 self.record_sent(base, n)          # keep the local record in step with the ledger
             rec.update(outcome='ALREADY_' + existing)
             return self.close_row(rec, f), rec
@@ -595,6 +630,23 @@ class GroupSendEngine(BatchEngine):
             rec.update(outcome='SKIPPED_PRE_SEND', reason=str(e)[:200])
             f = self.recover(g)
         return self.close_row(rec, f), rec
+
+    def chat_lines(self, st, f, g):
+        """canonical text lines of the open chat's message flow (a fingerprint of the chat)."""
+        return {canon(t[0]) for t in self.ocr_box(st, f['im'], absbox(g, (305, 80, 770, 560)))
+                if len(canon(t[0])) >= 4}
+
+    def other_namesake(self, key, fp, n):
+        """the ledger already has `key` (name#count) in this campaign: is the open chat a *different* group
+        with the same name and count? Never when this campaign's card is visible. With a fingerprint taken
+        when `key` was sent (same run) the chat texts decide; without one (a later run) only small groups
+        (<100, quiet enough for the card to still be on screen) count as different."""
+        if any(len(c) >= 8 and bv.title_prefix_ratio(c, self.fav_title) >= 0.85 for c in fp):
+            return False
+        old = self.dup_fp.get(canon(key))
+        if old:
+            return len(old & fp) / max(1, min(len(old), len(fp))) < 0.2
+        return n < 100
 
     def campaign_group_state(self, ledger):
         """canon(base name) -> ledger state for every group op of this campaign.
@@ -1002,6 +1054,7 @@ class GroupSendEngine(BatchEngine):
         time.sleep(0.3)
         self.paste(query)
         time.sleep(1.0)
+        t_paste = time.time()
 
         def score(a, b):
             ca, cb = canon(a), canon(b)
@@ -1036,6 +1089,10 @@ class GroupSendEngine(BatchEngine):
             if not cand:
                 raise Unknown('no group result under "Group Chats"')
             best = max(cand, key=lambda c: score(c[0], name))
+            if score(best[0], name) < 0.85 and time.time() - t_paste < 3.0:
+                # results fill in progressively: a near-namesake can be listed before the real group (12-03:
+                # '燕园叶话315双龙虾宴讲师团' was clicked for '燕园叶话3.15双龙虾宴-智友团')
+                raise Unknown('only a weak match so far (%r)' % best[0])
             if score(best[0], name) < 0.55:
                 raise Unknown('no group result matching %r (got %r)' % (name, [c[0] for c in cand]))
             return dict(name=best[0], y=best[2], score=round(score(best[0], name), 3))
@@ -1058,6 +1115,104 @@ class GroupSendEngine(BatchEngine):
         self.j.event(kind='search_open', want=name, query=query, got=row['name'], score=row['score'], title=title)
         return f, title
 
+    def view_all_open(self, st, f, g, name, idx):
+        """Chats search <- name -> the idx-th group result whose name matches (via 'View All' when the
+        section is folded). -> (f, title, number of matching results)."""
+        if self.sublist_header(st, f, g):
+            f = self.leave_sublist(st, f, g)
+        self.act(st, f, abspt(g, SEARCH_BOX), 'search-box', g)
+        time.sleep(0.3)
+        self.key('a', ('Control_L',)); self.key('BackSpace')
+        time.sleep(0.3)
+        self.paste(name)
+        time.sleep(1.5)
+
+        def section(f):
+            texts = self.ocr_box(st, f['im'], absbox(g, LIST))
+            rel = [(t[0].strip(), t[2][0] - g['x'], t[2][1] - g['y']) for t in texts]
+            hdr = [r for r in rel if plain(r[0]) == 'groupchats']
+            if not hdr:
+                raise Unknown('"Group Chats" result section not shown yet')
+            return rel, hdr[0][2]
+        f, (rel, y0) = self.poll(st, 'search', section)
+        view_all = [r for r in rel if r[2] > y0 and plain(r[0]).startswith('viewall')]
+        if view_all:
+            self.act(st, f, (g['x'] + view_all[0][1] + 30, g['y'] + view_all[0][2] + 8), 'view-all', g)
+            time.sleep(1.5)
+
+            def rows(f):
+                texts = self.ocr_box(st, f['im'], [g['x'], g['y'] + 90, 300, g['h'] - 90])
+                r = [(t[0].strip(), t[2][0] - g['x'], t[2][1] - g['y']) for t in texts]
+                r = [x for x in r if 100 <= x[1] <= 160 and row_name_match(name, x[0])
+                     and not x[0].startswith('[')]
+                if not r:
+                    raise Unknown('View All list not shown yet')
+                return sorted(r, key=lambda x: x[2])
+            f, cand = self.poll(st, 'view_all', rows)
+        else:
+            cand, times = [], [r for r in rel if r[1] >= 190]
+            for t, x, y in sorted(rel, key=lambda r: r[2]):
+                if y <= y0 + 12:
+                    continue
+                if plain(t) in ('internetsearchresults', 'contacts', 'chathistory', 'officialaccounts',
+                                'serviceaccounts') or any(abs(tm[2] - y) <= 9 for tm in times):
+                    break                     # end of the Group Chats section (as in _search_once)
+                if 105 <= x <= 190 and row_name_match(name, t):
+                    cand.append((t, x, y))
+        if idx >= len(cand):
+            return f, None, len(cand)
+        t, x, y = cand[idx]
+        self.act(st, f, (g['x'] + x + 40, g['y'] + y + 8), 'search-result-%d' % idx, g)
+        time.sleep(1.5)                      # the previous chat can carry the very same name
+
+        def ready(f):
+            t = self.title_of(st, f['im'], g)
+            if not row_name_match(name, t) or members_of(t)[0] is None:
+                raise Unknown('chat header is %r' % t)
+            return t
+        f, title = self.poll(st, 'chat', ready)
+        self.j.event(kind='search_open', want=name, query=name, idx=idx, of=len(cand), title=title)
+        return f, title, len(cand)
+
+    def run_all_matches(self, name, g, f, ledger, tag):
+        """every group named `name`: open each result in turn. The result order changes after each send
+        (12-04: not simply most-recent-first), so passes repeat until as many distinct groups (by member count)
+        have been seen as there are results, or a pass opened every result without a send or a failure (the
+        order did not change, so all were covered), at most 4 passes."""
+        n_res, seen = None, set()
+        for p in range(4):
+            idx, sent0, failed = 0, self.sent_groups, 0
+            while n_res is None or idx < n_res:
+                st = Stage('search')
+                rec = dict(row_name=name, row_key='%s:%s#%d' % (tag, name, idx), stages=[], t0=time.time())
+                try:
+                    f, title, n_res = self.view_all_open(st, f, g, name, idx)
+                    rec['stages'].append(self.finish_stage(st))
+                except (Stop, Unknown) as e:
+                    rec.update(outcome='SEARCH_FAILED', reason=str(e)[:160])
+                    self.close_row(rec, f)
+                    f = self.recover(g)
+                    idx += 1
+                    failed += 1
+                    if n_res is None:
+                        n_res = 1
+                    continue
+                if title is None:
+                    f = self.recover(g)
+                    break
+                f, rec = self.classify_and_send(rec, title, g, f, ledger, dup=True)
+                if rec.get('dup_key') and rec.get('outcome') != 'TITLE_TRUNCATED':
+                    seen.add(canon(rec['dup_key']))
+                if rec.get('outcome') in ('TITLE_TRUNCATED', 'INFO_PANEL_UNREAD', 'SKIPPED_PRE_SEND'):
+                    failed += 1
+                f = self.recover(g)
+                idx += 1
+            if n_res is not None and len(seen) >= n_res:
+                break
+            if self.sent_groups == sent0 and not failed:
+                break
+        return f
+
     def run_list(self, entries, tag='only'):
         """Targeted pass: for each group (name or {name, members}), find it with the Chats search box and send.
         A few misses are acceptable -- the search box is a shortcut, not a proof of coverage."""
@@ -1074,6 +1229,9 @@ class GroupSendEngine(BatchEngine):
         for ent in entries:
             name = ent['name'] if isinstance(ent, dict) else str(ent)
             members = ent.get('members') if isinstance(ent, dict) else None
+            if isinstance(ent, dict) and ent.get('all_matches'):
+                f = self.run_all_matches(name, g, f, ledger, tag)
+                continue
             st = Stage('search')
             rec = dict(row_name=name, row_key='%s:%s' % (tag, name), stages=[], t0=time.time())
             try:
