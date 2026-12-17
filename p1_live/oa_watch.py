@@ -3,6 +3,11 @@
 User instruction 2026-12-01: every day at 17:00 look at the official account (default '心术通识AI Lab', formerly '高志创业笔记'); if its newest
 *article* (the 文章 tab -- image posts / 贴图 do not count) is not in Favorites yet, add it to Favorites and send it
 to all recorded groups (send_groups.py --roster, link only).
+User instruction 2026-12-06: after favoriting, send it to every starred friend instead (starred_supervise.py ->
+send_starred.py), no group send.
+User instruction 2026-12-07: back to groups only (the daily run does not send to starred friends);
+WX_OA_TARGET=starred selects the starred send. A one-day follow-up text goes in oa_text_YYYYMMDD.txt (git-ignored):
+when the file for today exists, every link is followed by that text in the same chat.
 
 Flow (all OCR, no LLM):
   1. Favorites tab: read the visible favorite titles; together with every campaign title in the send ledger this is
@@ -12,15 +17,18 @@ Flow (all OCR, no LLM):
   3. Title already known -> close the windows, done (NO_NEW).
   4. Otherwise Ctrl+D in the article (menu: Favorites Ctrl+D), close the windows, and re-read Favorites: the first
      favorite must now be that article (else stop, nothing is sent).
-  5. send_groups.py --send --roster ROSTER (its own campaign/ledger/do-not-send checks; it re-reads the first
-     favorite, which is the article just added).
+  5. starred_supervise.py (send_starred.py --send, restarted until the Starred section is done; ~2.5 h) or, with
+     WX_OA_TARGET=groups (default), send_groups.py --send --roster ROSTER. Both do their own campaign/ledger/do-not-send
+     checks and re-read the first favorite, which is the article just added.
 
 Usage: python3 -I oa_watch.py [--check-only | --retry]    (--check-only: steps 1-3 only, never favorites or sends)
 --retry (cron 17:10..17:50): do nothing if today already finished (NO_NEW, or FAVORITED and sent); if today's last
-run favorited the article but the group send failed, only re-run send_groups (it dedupes by campaign); otherwise
-(17:00 run STOPped: WeChat not running/logged out, lock busy, OCR miss...) run the full flow again.
-Env: as send_groups (WX_SITE, WX_ACCOUNT, WX_LEDGER, WX_LOCK); WX_OA_NAME (account), WX_OA_ROSTER (default
-roster_1119.json), WX_OA_TEXT_FILE (optional follow-up text, sent right after each link).
+run favorited the article but the send failed, only re-run the send (it dedupes by campaign); otherwise
+(17:00 run STOPped: WeChat not running/logged out, lock busy, OCR miss...) run the full flow again. A retry exits
+at once while an earlier oa_watch run is still going (OA_LOCK; the starred send takes hours).
+Env: as send_groups (WX_SITE, WX_ACCOUNT, WX_LEDGER, WX_LOCK); WX_OA_NAME (account), WX_OA_TARGET (groups |
+starred, default groups), WX_OA_ROSTER (groups only, default roster_1119.json), WX_OA_TEXT_FILE (optional follow-up text, sent right after each
+link; default oa_text_YYYYMMDD.txt for today when it exists).
 Every run appends one line to evidence/oa_watch.jsonl.
 """
 import ctypes
@@ -43,6 +51,10 @@ import send_groups as sg  # noqa: E402
 OA_NAME = os.environ.get('WX_OA_NAME', '心术通识AI Lab')  # renamed from 高志创业笔记 (2026-12-05)
 ROSTER = os.environ.get('WX_OA_ROSTER', 'roster_1119.json')
 TEXT_FILE = os.environ.get('WX_OA_TEXT_FILE')
+if not TEXT_FILE and os.path.exists(os.path.join(HERE, time.strftime('oa_text_%Y%m%d.txt'))):
+    TEXT_FILE = time.strftime('oa_text_%Y%m%d.txt')
+TARGET = os.environ.get('WX_OA_TARGET', 'groups')
+OA_LOCK = os.path.join(os.path.dirname(os.environ.get('WX_LOCK', '/tmp/x')), 'oa_watch.lock')
 LOG = os.path.join(HERE, 'evidence', 'oa_watch.jsonl')
 FAV_LIST = (61, 33, 1027, 700)          # Favorites tab: search box, header and the first few cards
 OA_PROFILE_ICON = 33                    # account chat window: profile icon at (w - 33, 56)
@@ -52,6 +64,11 @@ BROWSER_CLOSE = (29, 21)                # in-app browser: close button at (w - 2
 
 def canon(s):
     return re.sub(r'[\s"“”\'‘’()（）<>《》:：,，.。!！?？、|·…\-—_【】\[\]]+', '', s or '').lower()
+
+
+def same_name(a, b):
+    """Account names compare after canon(); OCR reads 'AI' as 'Al', so l and i count as the same letter."""
+    return canon(a).replace('l', 'i') == canon(b).replace('l', 'i')
 
 
 def same_title(a, b):
@@ -220,7 +237,7 @@ class Watch:
             hdr = [y for t, x, y in texts if canon(t) == 'officialaccounts']
             if not hdr:
                 raise ValueError('"Official Accounts" section not shown')
-            hit = [(x, y) for t, x, y in texts if hdr[0] < y <= hdr[0] + 70 and canon(t) == canon(OA_NAME)]
+            hit = [(x, y) for t, x, y in texts if hdr[0] < y <= hdr[0] + 70 and same_name(t, OA_NAME)]
             if not hit:
                 raise ValueError('account not listed under "Official Accounts"')
             return hit[0]
@@ -300,7 +317,14 @@ class Watch:
             time.sleep(2.0)
         finally:
             self.close_all()
-        first = self.favorite_titles()[0]
+        # 12-12: right after Ctrl+D the first card's title line was missed for ~40 min (only its summary line read),
+        # so re-read a few times before giving up
+        for _ in range(4):
+            first = self.favorite_titles()[0]
+            if same_title(first, art):
+                break
+            self.x.move(self.main()[1]['x'] + 700, self.main()[1]['y'] + 740)
+            time.sleep(3.0)
         self.rec['first_favorite'] = first
         wxio.need(same_title(first, art), 'first favorite %r is not the new article %r' % (first, art))
         self.rec['outcome'] = 'FAVORITED'
@@ -316,6 +340,21 @@ def send_groups():
     with open(log, 'w') as lf:
         rc = subprocess.call(args, cwd=HERE, env=env, stdout=lf, stderr=subprocess.STDOUT)
     return rc, log
+
+
+def send_starred():
+    args = ['python3', '-I', 'starred_supervise.py']
+    stamp = time.strftime('%Y%m%dT%H%M%S')
+    log = os.path.join(HERE, 'evidence', 'oa_watch_starred_%s.log' % stamp)
+    args += [log, '--status', os.path.join(HERE, 'evidence', 'oa_watch_starred_%s.jsonl' % stamp)]
+    if TEXT_FILE:
+        args += ['--text-file', TEXT_FILE]
+    rc = subprocess.call(args, cwd=HERE, env=dict(os.environ))
+    return rc, log
+
+
+def send():
+    return send_groups() if TARGET == 'groups' else send_starred()
 
 
 def today_state():
@@ -344,14 +383,20 @@ def today_state():
 
 def main():
     check_only = '--check-only' in sys.argv
+    oafd = os.open(OA_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(oafd, fcntl.LOCK_EX | fcntl.LOCK_NB)    # held until exit
+    except BlockingIOError:
+        print('oa_watch: an earlier run is still going')
+        return 0
     if '--retry' in sys.argv:
         state = today_state()
         if state == 'done':
             print('oa_watch --retry: today already done')
             return 0
         if state == 'resend':
-            rc, log = send_groups()
-            rec = dict(t=time.time(), account=OA_NAME, outcome='RESEND', send_rc=rc, send_log=log, t_end=time.time())
+            rc, log = send()
+            rec = dict(t=time.time(), account=OA_NAME, outcome='RESEND', target=TARGET, send_rc=rc, send_log=log, t_end=time.time())
             with open(LOG, 'a') as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + '\n')
             print(json.dumps(rec, ensure_ascii=False, indent=1))
@@ -368,10 +413,10 @@ def main():
             if rec['outcome'] == 'FAVORITED':
                 w.fix_size()
         finally:
-            fcntl.flock(lockfd, fcntl.LOCK_UN)      # send_groups takes the lock itself
+            fcntl.flock(lockfd, fcntl.LOCK_UN)      # the send scripts take the lock themselves
         if rec['outcome'] == 'FAVORITED':
-            rc, log = send_groups()
-            rec.update(send_rc=rc, send_log=log)
+            rc, log = send()
+            rec.update(target=TARGET, send_rc=rc, send_log=log)
     except Exception as e:      # noqa: BLE001
         w.rec.update(outcome='STOP', reason='%s: %s' % (type(e).__name__, e))
         rec = w.rec

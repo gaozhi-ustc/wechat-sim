@@ -74,6 +74,8 @@ env $ENV python3 -I send_groups.py --send    --only only_x.txt
 ## 2.7 每日公众号巡检（oa_watch.py，2026-12-01 新增）
 
 用户指令：每天 17:00 看公众号 `心术通识AI Lab`（2026-12-05 由 `高志创业笔记` 更名，用户确认以后搜新名，其余流程不变），若有**新文章**（不在收藏夹里；贴图不算）就把最新那篇加入收藏夹，再发给所有记录的群（只发链接）。
+- **2026-12-06 起改为**：收藏后发给**所有星标好友**，不再发群。`oa_watch` 调 `starred_supervise.py`（`send_starred.py --send` 守护版：from-top 起、断了 `--from-current` 续跑、240 s 无进展杀掉重来、自动关"退出登录？"框，约 2.5 小时；状态行在 `evidence/oa_watch_starred_*.jsonl`）。`WX_OA_TARGET=starred` 选星标发送。
+- **2026-12-07 起改回只发群**（用户："正常任务不需要发星标好友，只需要发群"），默认 `WX_OA_TARGET=groups`。**当天的跟随文字**：放 `p1_live/oa_text_YYYYMMDD.txt`（已忽略），当天文件存在时每个群链接后立刻发这段文字（含 `--retry`/RESEND）；过了那天自动失效。`oa_watch` 全程持有 `~/wechat_batch/oa_watch.lock`，所以 17:10–17:50 的 `--retry` 在星标发送进行中会直接退出。公众号名比对把 OCR 的 `Al`/`AI` 视为相同（12-06 17:00 曾因此 STOP、17:10 重试才过）。
 
 - crontab（`crontab -l`）：`0 17 * * *` 跑 `p1_live/oa_watch.py`，环境变量同 2.6 + `DISPLAY=:1`，输出追加到 `~/wechat_batch/oa_watch_cron.log`；每次结果另记一行 `p1_live/evidence/oa_watch.jsonl`（outcome = `NO_NEW` / `FAVORITED` / `STOP`）。
 - 流程：收藏页读可见标题 + 账本 `campaigns.title` 作为"已收藏"集合 → Chats 搜索公众号 → `Official Accounts` 结果 → 公众号会话窗 → 右上角头像图标 → 内置浏览器打开主页 → **文章** tab（不含贴图）→ 点最新一篇 → 从文章页读完整标题。已收藏则关窗结束；否则文章页 `Ctrl+D`（菜单 Favorites）→ 关窗 → 回收藏页核对第一张就是这篇（不符就 STOP，不发）→ `send_groups.py --send --roster roster_1119.json`。
@@ -215,3 +217,14 @@ Host github.com
   - 同名群只发了 7/8：两个 `人工智能-从AI走向世界` 今天都是 **38 人**（昨天 37/36），`群名#人数` 撞键，第二个被当成已发。修：①同名模式不再用本轮 done_titles 早退；②`#n` 已在账本时看聊天：本活动卡片可见 → 已发；同一进程里发 `#n` 时存了聊天文字指纹，重合度 <0.2 → 另一个同名同人数群，记 `#n#2`…（已存在的 `#n#k` 也逐个比对）；无指纹（另一进程）时只对 <100 人的小群判为不同群；③多轮直到见到的不同群数 = 结果数，或一轮无发送无失败，最多 4 轮。`--no-send` 验证判定正确后补发第 8 个（`#38#2`）→ **74 群**。
 
 - 2026-12-04 19:16 → 21:39：给**所有星标好友**发 NPU05（campaign `fav_assfox_20261204T170113`，与当天群发同一活动），每人链接后立刻发文字 `笔记本推大模型也不烫手`（`/tmp/wx_starred_1204.py`，`send_starred.py --send --text-file text_1204.txt`）。账本 **725 人 `SEND_CLICKED`**，文字 725 条全部核对到；1 `UNCERTAIN`（第 1 轮在点 Send 时被 `context changed before dispatch` 打断，第 2 轮因该条 PREPARED 未决拒跑，第 3 轮记 `ALREADY_UNCERTAIN` 跳过，无文字）。未发：5 `SKIPPED_PRE_SEND`、1 禁发名单。共 3 轮，走到 Starred 分区末尾（`scroll_no_change`）。
+
+- 2026-12-05 17:00：cron 及 17:10–17:50 重试**全部 STOP**（`"Official Accounts" section not shown`）——公众号 `高志创业笔记` 已更名 `心术通识AI Lab`（收藏卡片署名可见），旧名搜不到。`oa_watch` 默认 `WX_OA_NAME` 改为新名（用户确认，其余流程不变）。18:15 手动全流程：新文章 `【高通NPU06】多模态AIPC仅需10W！几千元拿到全离线个人智算站！` 收藏 OK，campaign `fav_assfox_20261205T181600`，**76 群**（只发链接）。同名群 `人工智能-从AI走向世界` 今天 View All 里有 **10 个**（新增 2 个，人数也都变了），一轮全部发到、无重复。未发 7 个：5 `INFO_PANEL_UNREAD`（老一批）、1 `BELOW_THRESHOLD`（讲师团）、1 `ALREADY_VISITED`。
+
+- 2026-12-06 18:34 → 19:37：首次用新流程（`oa_watch` → `starred_supervise`）手动跑：新文章 `重要通知：「高志创业笔记」正式更名为「心术通识AI Lab」，官方Logo正式揭晓！` 收藏 OK，campaign `fav_assfox_20261206T183422`，**724 位星标好友 `SEND_CLICKED`**（只发链接，约 1 小时），无 UNCERTAIN。第 1 轮在第一行 `row_to_profile not ready` 停，守护 `--from-current` 续跑从顶部第一位开始、一轮走到 Starred 末尾。未发：7 `SKIPPED_PRE_SEND`、1 禁发名单。
+
+- 2026-12-07 17:00：`STOP`（文章页 15 s 内没读到标题，页面加载慢），17:10 `--retry` 全流程成功：新文章 `【昇腾系列19】真实任务冷Prefill只有553tok/s？4板斧下去飙到2000+！`，campaign `fav_assfox_20261207T171104`，只发群 + 当天文字 `昇腾系列进入第三阶段——真实任务实测调优。`（`oa_text_20261207.txt`）。75 群链接+文字全部核对到；漏了 `杭州六小龙丨创新生态@`（452）：roster 里两个条目，第一个打开后标题人数没读到记 `NOT_A_GROUP` 却登记了已访问，第二个条目就 `ALREADY_VISITED` 跳过。18:25 `--only` 补发链接+文字 → **76 群**。同名群 10 个全发到。
+
+- 2026-12-07：用户要求群 `Navi的朋友们`（435）移出群发名单、**以后不再发送**。已从 `roster_1119.json`（72）、`groups_roster.json`（68）、`all_recorded_groups.json`（55）移除，并在 `do_not_send.json` 追加 `["", "Navi的朋友们"]`（按名字子串拦截；已验证 `YouNavi-种子用户群` 不受影响）。
+
+- 2026-12-09：`【昇腾系列21】` 只发到 **24 群**：17:10 那次被独立聊天窗（`zZZ`）挡住停下，17:30–17:50 的 RESEND 都报 `main geometry not calibrated: (280, 380)`。用户决定不补发。
+- 2026-12-12：17:00–17:40 全部 STOP。17:00 已 Ctrl+D 收藏 `【昇腾系列24】在线不停服转换新模型！自研16芯常驻VMM显存权重守护进程！`，但收藏页第一张卡片只读到摘要行、没读到标题 → 核对不过；之后几次也因此不认"已收藏"、重复按 Ctrl+D（收藏夹里没有出现重复卡片）。17:50 再看已能读到标题（主窗口当时 1080 宽）。`oa_watch` 改为核对第一张收藏时最多重读 4 次（每次把鼠标移开、等 3 s）。手动 `send_groups --roster`（campaign `fav_assfox_20261212T175127`）72 群 + `--only` 补 `AGI智库29群`、`杭州六小龙丨创新生态@`（451，需带人数，标题人数常读不到）→ **74 群**。`跟刘老师一起学习AI` 12-10 起搜不到（疑退群/改名）。roster 去掉重复条目 `杭州六小龙丨创新生态`（每次先打开它记 NOT_A_GROUP 再把 @ 条目当已访问跳过），@ 条目补人数 451 → 71 条。
